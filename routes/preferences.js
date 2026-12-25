@@ -7,6 +7,8 @@ const DEFAULT_PREFS = {
   holidayFilter: "all",
   updatedAt: null,
 };
+const key = `${req.user.id}:watchlist`;
+const data = await readJson(key, { items: [] });
 
 // GET /api/preferences
 router.get("/", async (req, res, next) => {

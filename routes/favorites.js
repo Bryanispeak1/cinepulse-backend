@@ -2,6 +2,8 @@ import { Router } from "express";
 import { readJson, writeJson } from "../data/store.js";
 
 const router = Router();
+const key = `${req.user.id}:watchlist`;
+const data = await readJson(key, { items: [] });
 
 // GET /api/favorites
 router.get("/", async (req, res, next) => {

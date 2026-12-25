@@ -1,42 +1,74 @@
-import fs from "node:fs/promises";
-import path from "node:path";
+import fs from "fs/promises";
+import path from "path";
+import { fileURLToPath } from "url";
+import pg from "pg";
 
-const DATA_DIR = path.resolve("data");
+const { Pool } = pg;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-function getFilePath(name) {
-  return path.join(DATA_DIR, `${name}.json`);
+const DATABASE_URL = process.env.DATABASE_URL;
+let pool = null;
+let initialized = false;
+
+if (DATABASE_URL) {
+  pool = new Pool({
+    connectionString: DATABASE_URL,
+    ssl: { rejectUnauthorized: false }, // required for Neon & Render Postgres
+  });
 }
 
-async function ensureFile(name, fallbackData) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const filePath = getFilePath(name);
+async function ensureTable() {
+  if (!pool || initialized) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS app_store (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+  initialized = true;
+}
 
-  try {
-    await fs.access(filePath);
-  } catch {
-    await fs.writeFile(filePath, JSON.stringify(fallbackData, null, 2), "utf8");
+export async function readJson(name, fallback = {}) {
+  // Use Postgres when DATABASE_URL is configured
+  if (pool) {
+    await ensureTable();
+    const { rows } = await pool.query(
+      "SELECT value FROM app_store WHERE key = $1",
+      [name],
+    );
+    return rows.length > 0 ? rows[0].value : fallback;
   }
 
-  return filePath;
-}
-
-export async function readJson(name, fallbackData) {
-  const filePath = await ensureFile(name, fallbackData);
-  const raw = await fs.readFile(filePath, "utf8");
-  return JSON.parse(raw);
+  // Fallback to local JSON file when developing offline without DATABASE_URL
+  const filePath = path.join(__dirname, `${name}.json`);
+  try {
+    const raw = await fs.readFile(filePath, "utf-8");
+    return JSON.parse(raw);
+  } catch (err) {
+    if (err.code === "ENOENT") return fallback;
+    throw err;
+  }
 }
 
 export async function writeJson(name, data) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(getFilePath(name), JSON.stringify(data, null, 2), "utf8");
-}
+  // Use Postgres when DATABASE_URL is configured
+  if (pool) {
+    await ensureTable();
+    await pool.query(
+      `
+      INSERT INTO app_store (key, value, updated_at)
+      VALUES ($1, $2::jsonb, NOW())
+      ON CONFLICT (key)
+      DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
+      `,
+      [name, JSON.stringify(data)],
+    );
+    return;
+  }
 
-// Keep existing watchlist helpers working
-export async function readWatchlist() {
-  const data = await readJson("watchlist", { items: [] });
-  return Array.isArray(data.items) ? data.items : [];
-}
-
-export async function writeWatchlist(items) {
-  await writeJson("watchlist", { items });
+  // Fallback to local JSON file
+  const filePath = path.join(__dirname, `${name}.json`);
+  await fs.writeFile(filePath, JSON.stringify(data, null, 2), "utf-8");
 }

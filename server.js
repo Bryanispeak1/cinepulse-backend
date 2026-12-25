@@ -4,6 +4,13 @@ import "dotenv/config";
 import preferencesRouter from "./routes/preferences.js";
 import favoritesRouter from "./routes/favorites.js";
 import historyRouter from "./routes/history.js";
+import authRouter, { requireAuth } from "./routes/auth.js";
+
+app.use("/api/auth", authRouter);
+app.use("/api/watchlist", requireAuth, watchlistRouter);
+app.use("/api/favorites", requireAuth, favoritesRouter);
+app.use("/api/history", requireAuth, historyRouter);
+app.use("/api/preferences", requireAuth, preferencesRouter);
 
 const app = express();
 const PORT = process.env.PORT || 4000;

@@ -2,6 +2,8 @@ import { Router } from "express";
 import { readWatchlist, writeWatchlist } from "../data/store.js";
 
 const router = Router();
+const key = `${req.user.id}:watchlist`;
+const data = await readJson(key, { items: [] });
 
 // Temporary in-memory store (resets when server restarts)
 let watchlist = [];
