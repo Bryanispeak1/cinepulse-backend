@@ -7,8 +7,6 @@ const DEFAULT_PREFS = {
   holidayFilter: "all",
   updatedAt: null,
 };
-const key = `${req.user.id}:watchlist`;
-const data = await readJson(key, { items: [] });
 
 // GET /api/preferences
 router.get("/", async (req, res, next) => {
@@ -17,6 +15,10 @@ router.get("/", async (req, res, next) => {
     res.json(prefs);
   } catch (err) {
     next(err);
+  }
+  function getPreferencesKey(req) {
+    const userId = req.user?.id ?? "guest";
+    return `${userId}:preferences`;
   }
 });
 
@@ -37,6 +39,10 @@ router.put("/", async (req, res, next) => {
     res.json(updated);
   } catch (err) {
     next(err);
+  }
+  function getPreferencesKey(req) {
+    const userId = req.user?.id ?? "guest";
+    return `${userId}:preferences`;
   }
 });
 

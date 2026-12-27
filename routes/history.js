@@ -3,8 +3,8 @@ import { readJson, writeJson } from "../data/store.js";
 
 const router = Router();
 const MAX_HISTORY = 20;
-const key = `${req.user.id}:watchlist`;
-const data = await readJson(key, { items: [] });
+
+
 // GET /api/history
 router.get("/", async (req, res, next) => {
   try {

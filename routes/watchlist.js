@@ -1,18 +1,18 @@
 import { Router } from "express";
-import { readWatchlist, writeWatchlist } from "../data/store.js";
+import { readJson, writeJson } from "../data/store.js";
 
 const router = Router();
-const key = `${req.user.id}:watchlist`;
-const data = await readJson(key, { items: [] });
 
-// Temporary in-memory store (resets when server restarts)
-let watchlist = [];
+function getWatchlistKey(req) {
+  const userId = req.user?.id ?? "guest";
+  return `${userId}:watchlist`;
+}
 
 // GET /api/watchlist
 router.get("/", async (req, res, next) => {
   try {
-    const items = await readWatchlist();
-    res.json({ items });
+    const data = await readJson(getWatchlistKey(req), { items: [] });
+    res.json({ items: Array.isArray(data?.items) ? data.items : [] });
   } catch (error) {
     next(error);
   }
@@ -27,7 +27,10 @@ router.post("/", async (req, res, next) => {
       return res.status(400).json({ error: "movieId and title are required" });
     }
 
-    const items = await readWatchlist();
+    const key = getWatchlistKey(req);
+    const data = await readJson(key, { items: [] });
+    const items = Array.isArray(data?.items) ? [...data.items] : [];
+
     const exists = items.some(
       (item) => String(item.movieId) === String(movieId),
     );
@@ -44,8 +47,8 @@ router.post("/", async (req, res, next) => {
     };
 
     items.push(entry);
-    await writeWatchlist(items);
-    res.status(201).json({ item: entry });
+    await writeJson(key, { items });
+    res.status(201).json({ item: entry, items });
   } catch (err) {
     next(err);
   }
@@ -55,7 +58,9 @@ router.post("/", async (req, res, next) => {
 router.put("/:movieId", async (req, res, next) => {
   try {
     const { movieId } = req.params;
-    const items = await readWatchlist();
+    const key = getWatchlistKey(req);
+    const data = await readJson(key, { items: [] });
+    const items = Array.isArray(data?.items) ? [...data.items] : [];
     const index = items.findIndex(
       (item) => String(item.movieId) === String(movieId),
     );
@@ -73,8 +78,8 @@ router.put("/:movieId", async (req, res, next) => {
       updatedAt: new Date().toISOString(),
     };
 
-    await writeWatchlist(items);
-    res.json({ item: items[index] });
+    await writeJson(key, { items });
+    res.json({ item: items[index], items });
   } catch (err) {
     next(err);
   }
@@ -84,7 +89,9 @@ router.put("/:movieId", async (req, res, next) => {
 router.delete("/:movieId", async (req, res, next) => {
   try {
     const { movieId } = req.params;
-    const items = await readWatchlist();
+    const key = getWatchlistKey(req);
+    const data = await readJson(key, { items: [] });
+    const items = Array.isArray(data?.items) ? data.items : [];
     const nextItems = items.filter(
       (item) => String(item.movieId) !== String(movieId),
     );
@@ -93,8 +100,8 @@ router.delete("/:movieId", async (req, res, next) => {
       return res.status(404).json({ error: "Movie not found in watchlist" });
     }
 
-    await writeWatchlist(nextItems);
-    res.json({ deleted: true, movieId });
+    await writeJson(key, { items: nextItems });
+    res.json({ deleted: true, movieId, items: nextItems });
   } catch (err) {
     next(err);
   }
