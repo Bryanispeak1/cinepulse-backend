@@ -6,6 +6,7 @@ import favoritesRouter from "./routes/favorites.js";
 import historyRouter from "./routes/history.js";
 import watchlistRouter from "./routes/watchlist.js";
 import authRouter, { requireAuth } from "./routes/auth.js";
+import shareRouter from "./routes/share.js";
 
 const app = express();
 
@@ -32,7 +33,7 @@ app.use(
 );
 
 app.use(express.json());
-
+app.use("/api/share", shareRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/watchlist", requireAuth, watchlistRouter);
 app.use("/api/favorites", requireAuth, favoritesRouter);
