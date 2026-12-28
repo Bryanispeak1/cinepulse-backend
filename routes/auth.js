@@ -29,6 +29,86 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, original);
 }
 
+function hashToken(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+// POST /api/auth/forgot-password
+router.post("/forgot-password", async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const genericMsg = {
+    message: "If an account exists for that email, a reset link has been sent.",
+  };
+  if (!email) return res.json(genericMsg);
+
+  try {
+    const { rows } = await pool.query(
+      "SELECT id, email FROM users WHERE LOWER(email) = $1",
+      [email],
+    );
+    if (!rows.length) return res.json(genericMsg);
+
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 20 * 60 * 1000); // 20 min
+
+    await pool.query(
+      `UPDATE users
+       SET reset_token_hash = $1, reset_token_expires_at = $2
+       WHERE id = $3`,
+      [tokenHash, expiresAt, rows[0].id],
+    );
+
+    const baseUrl = (process.env.APP_URL || "http://localhost:5173").replace(/\/$/, "");
+    const resetUrl = `${baseUrl}/?resetToken=${rawToken}`;
+
+    if (process.env.NODE_ENV !== "production") {
+      console.log("[DEV] Password reset URL:", resetUrl);
+    }
+    return res.json(genericMsg);
+  } catch (err) {
+    console.error("forgot-password error:", err);
+    return res.status(500).json({ error: "Could not process request." });
+  }
+});
+
+// POST /api/auth/reset-password
+router.post("/reset-password", async (req, res) => {
+  const { token, newPassword } = req.body || {};
+  if (!token || typeof newPassword !== "string" || newPassword.length < 8) {
+    return res.status(400).json({ error: "Invalid token or password (min 8 chars)." });
+  }
+
+  try {
+    const tokenHash = hashToken(String(token));
+    const { rows } = await pool.query(
+      `SELECT id FROM users
+       WHERE reset_token_hash = $1
+         AND reset_token_expires_at > NOW()`,
+      [tokenHash],
+    );
+    if (!rows.length) {
+      return res.status(400).json({ error: "Reset link is invalid or expired." });
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+
+    await pool.query(
+      `UPDATE users
+       SET password_hash = $1,
+           reset_token_hash = NULL,
+           reset_token_expires_at = NULL
+       WHERE id = $2`,
+      [passwordHash, rows[0].id],
+    );
+
+    return res.json({ message: "Password updated. You can sign in now." });
+  } catch (err) {
+    console.error("reset-password error:", err);
+    return res.status(500).json({ error: "Could not reset password." });
+  }
+});
+
 function signToken(user) {
   return jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, {
     expiresIn: "30d",
