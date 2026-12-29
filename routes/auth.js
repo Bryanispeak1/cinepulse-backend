@@ -35,18 +35,57 @@ function hashToken(token) {
 
 // POST /api/auth/forgot-password
 router.post("/forgot-password", async (req, res) => {
+
+  async function sendResetEmail({ to, resetUrl }) {
+  if (!process.env.RESEND_API_KEY) {
+    if (process.env.NODE_ENV !== "production") {
+      console.log("[DEV] Password reset URL:", resetUrl);
+    }
+    return;
+  }
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: process.env.MAIL_FROM || "onboarding@resend.dev",
+      to: [to],
+      subject: "Reset your Cine-Pulse password",
+      html: `
+        <p>We received a request to reset your Cine-Pulse password.</p>
+        <p><a href="${resetUrl}">Reset Password</a> (expires in 20 minutes)</p>
+        <p>If you didn't request this, you can ignore this email.</p>
+      `,
+    }),
+  });
+
+  if (!res.ok) {
+    const details = await res.text().catch(() => "");
+    throw new Error(`Resend error (${res.status}): ${details}`);
+  }
+}
+
   const email = String(req.body?.email || "").trim().toLowerCase();
   const genericMsg = {
     message: "If an account exists for that email, a reset link has been sent.",
   };
   if (!email) return res.json(genericMsg);
+  if (!pool) return res.status(500).json({ error: "Database not configured" });
 
   try {
     const { rows } = await pool.query(
       "SELECT id, email FROM users WHERE LOWER(email) = $1",
       [email],
     );
-    if (!rows.length) return res.json(genericMsg);
+    console.log("forgot-password hit:", {
+      email,
+      found: rows.length > 0,
+      hasResendKey: Boolean(process.env.RESEND_API_KEY),
+    });
+    if (!rows.length) return res.json(genericMsg);;
 
     const rawToken = crypto.randomBytes(32).toString("hex");
     const tokenHash = hashToken(rawToken);
@@ -58,9 +97,11 @@ router.post("/forgot-password", async (req, res) => {
        WHERE id = $3`,
       [tokenHash, expiresAt, rows[0].id],
     );
-
-    const baseUrl = (process.env.APP_URL || "http://localhost:5173").replace(/\/$/, "");
+ console.log("forgot-password hit:", { email, found: rows.length > 0, hasResendKey: !!process.env.RESEND_API_KEY });
+    const baseUrl = (process.env.APP_URL || "https://cine-pulse-web.vercel.app").replace(/\/$/, "");
     const resetUrl = `${baseUrl}/?resetToken=${rawToken}`;
+
+     await sendResetEmail({ to: rows[0].email, resetUrl });
 
     if (process.env.NODE_ENV !== "production") {
       console.log("[DEV] Password reset URL:", resetUrl);
