@@ -7,6 +7,7 @@ import historyRouter from "./routes/history.js";
 import watchlistRouter from "./routes/watchlist.js";
 import authRouter, { requireAuth } from "./routes/auth.js";
 import shareRouter from "./routes/share.js";
+import cookieParser from "cookie-parser";
 
 const app = express();
 
@@ -17,6 +18,8 @@ const allowedOrigins = [
 ]
   .filter(Boolean)
   .map((url) => url.replace(/\/+$/, ""));
+
+  app.use(cookieParser());
 
 app.use(
   cors({
