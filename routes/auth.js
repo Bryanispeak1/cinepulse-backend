@@ -118,28 +118,37 @@ export function requireAuth(req, res, next) {
 
 // GET /api/auth/google
 router.get("/google", (req, res) => {
-  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
-    return res.status(500).json({ error: "Google OAuth not configured" });
+  try {
+    if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+      return res.status(500).json({ error: "Google OAuth not configured" });
+    }
+
+    const redirectUri =
+      process.env.GOOGLE_REDIRECT_URI ||
+      "https://cinepulse-backend-ehns.onrender.com/api/auth/google/callback";
+
+    const state = crypto.randomBytes(24).toString("hex");
+
+    res.cookie("oauth_state", state, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 10 * 60 * 1000,
+    });
+
+    const url = googleClient.generateAuthUrl({
+      access_type: "online",
+      scope: ["openid", "email", "profile"],
+      state,
+      prompt: "select_account",
+      redirect_uri: redirectUri,
+    });
+
+    return res.redirect(url);
+  } catch (err) {
+    console.error("google oauth start error:", err);
+    return res.status(500).json({ error: err.message || "OAuth start failed" });
   }
-
-  const url = googleClient.generateAuthUrl({
-  access_type: "online",
-  scope: ["openid", "email", "profile"],
-  state,
-  prompt: "select_account",
-  redirect_uri: redirectUri,
-});
-
-  const state = crypto.randomBytes(24).toString("hex");
-  res.cookie("oauth_state", state, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: 10 * 60 * 1000,
-  });
-
-
-  return res.redirect(url);
 });
 
 // GET /api/auth/google/callback
