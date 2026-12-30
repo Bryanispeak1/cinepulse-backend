@@ -117,15 +117,12 @@ export function requireAuth(req, res, next) {
 }
 
 // GET /api/auth/google
+// GET /api/auth/google
 router.get("/google", (req, res) => {
   try {
     if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
       return res.status(500).json({ error: "Google OAuth not configured" });
     }
-
-    const redirectUri =
-      process.env.GOOGLE_REDIRECT_URI ||
-      "https://cinepulse-backend-ehns.onrender.com/api/auth/google/callback";
 
     const state = crypto.randomBytes(24).toString("hex");
 
@@ -133,6 +130,7 @@ router.get("/google", (req, res) => {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
+      path: "/",
       maxAge: 10 * 60 * 1000,
     });
 
@@ -156,17 +154,19 @@ router.get("/google/callback", async (req, res) => {
   const appUrl = (
     process.env.APP_URL || "https://cine-pulse-web.vercel.app"
   ).replace(/\/$/, "");
+
   const { code, state } = req.query;
   const savedState = req.cookies?.oauth_state;
 
-  const { tokens } = await googleClient.getToken({
-  code: String(code),
-  redirect_uri: redirectUri,
-});
-
-  res.clearCookie("oauth_state");
+  const cookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+  };
 
   if (!code || !state || !savedState || state !== savedState) {
+    res.clearCookie("oauth_state", cookieOptions);
     return res.redirect(`${appUrl}/?authError=invalid_oauth_state`);
   }
 
@@ -174,7 +174,13 @@ router.get("/google/callback", async (req, res) => {
     if (!pool) return res.redirect(`${appUrl}/?authError=db_unavailable`);
     await ensureUsersTable();
 
-    const { tokens } = await googleClient.getToken(String(code));
+    const { tokens } = await googleClient.getToken({
+      code: String(code),
+      redirect_uri: redirectUri,
+    });
+
+    res.clearCookie("oauth_state", cookieOptions);
+
     const ticket = await googleClient.verifyIdToken({
       idToken: tokens.id_token,
       audience: process.env.GOOGLE_CLIENT_ID,
@@ -220,6 +226,7 @@ router.get("/google/callback", async (req, res) => {
     const token = signToken(user);
     return res.redirect(`${appUrl}/#authToken=${encodeURIComponent(token)}`);
   } catch (err) {
+    res.clearCookie("oauth_state", cookieOptions);
     console.error("google oauth callback error:", err);
     return res.redirect(`${appUrl}/?authError=oauth_failed`);
   }
