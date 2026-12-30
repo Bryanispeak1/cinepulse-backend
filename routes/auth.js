@@ -21,6 +21,10 @@ const googleClient = new OAuth2Client(
   process.env.GOOGLE_REDIRECT_URI
 );
 
+const redirectUri =
+  process.env.GOOGLE_REDIRECT_URI ||
+  "https://cinepulse-backend-ehns.onrender.com/api/auth/google/callback";
+
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(password, salt, 64).toString("hex");
@@ -118,6 +122,14 @@ router.get("/google", (req, res) => {
     return res.status(500).json({ error: "Google OAuth not configured" });
   }
 
+  const url = googleClient.generateAuthUrl({
+  access_type: "online",
+  scope: ["openid", "email", "profile"],
+  state,
+  prompt: "select_account",
+  redirect_uri: redirectUri,
+});
+
   const state = crypto.randomBytes(24).toString("hex");
   res.cookie("oauth_state", state, {
     httpOnly: true,
@@ -126,12 +138,6 @@ router.get("/google", (req, res) => {
     maxAge: 10 * 60 * 1000,
   });
 
-  const url = googleClient.generateAuthUrl({
-    access_type: "online",
-    scope: ["openid", "email", "profile"],
-    state,
-    prompt: "select_account",
-  });
 
   return res.redirect(url);
 });
@@ -143,6 +149,11 @@ router.get("/google/callback", async (req, res) => {
   ).replace(/\/$/, "");
   const { code, state } = req.query;
   const savedState = req.cookies?.oauth_state;
+
+  const { tokens } = await googleClient.getToken({
+  code: String(code),
+  redirect_uri: redirectUri,
+});
 
   res.clearCookie("oauth_state");
 
