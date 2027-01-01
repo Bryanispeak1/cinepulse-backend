@@ -20,6 +20,8 @@ const allowedOrigins = [
   .map((url) => url.replace(/\/+$/, ""));
 
   app.use(cookieParser());
+  
+app.set("trust proxy", 1);
 
 app.use(
   cors({

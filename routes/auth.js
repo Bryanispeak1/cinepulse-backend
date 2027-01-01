@@ -51,6 +51,41 @@ function signToken(user) {
   });
 }
 
+function createOAuthState(platform) {
+  const nonce = crypto.randomBytes(16).toString("hex");
+  const payload = Buffer.from(
+    JSON.stringify({ platform, nonce, ts: Date.now() })
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", JWT_SECRET)
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyOAuthState(state) {
+  if (!state || typeof state !== "string") return null;
+  const [payload, sig] = state.split(".");
+  if (!payload || !sig) return null;
+  const expected = crypto
+    .createHmac("sha256", JWT_SECRET)
+    .update(payload)
+    .digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8")
+    );
+    if (!parsed?.ts || Date.now() - parsed.ts > 10 * 60 * 1000) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 async function sendResetEmail({ to, resetUrl }) {
   if (!process.env.RESEND_API_KEY) {
     if (process.env.NODE_ENV !== "production") {
@@ -117,22 +152,14 @@ export function requireAuth(req, res, next) {
 }
 
 // GET /api/auth/google
-// GET /api/auth/google
 router.get("/google", (req, res) => {
   try {
     if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
       return res.status(500).json({ error: "Google OAuth not configured" });
     }
 
-    const state = crypto.randomBytes(24).toString("hex");
-
-    res.cookie("oauth_state", state, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 10 * 60 * 1000,
-    });
+    const platform = req.query.platform === "mobile" ? "mobile" : "web";
+    const state = createOAuthState(platform);
 
     const url = googleClient.generateAuthUrl({
       access_type: "online",
@@ -145,7 +172,9 @@ router.get("/google", (req, res) => {
     return res.redirect(url);
   } catch (err) {
     console.error("google oauth start error:", err);
-    return res.status(500).json({ error: err.message || "OAuth start failed" });
+    return res
+      .status(500)
+      .json({ error: err.message || "OAuth start failed" });
   }
 });
 
@@ -156,30 +185,25 @@ router.get("/google/callback", async (req, res) => {
   ).replace(/\/$/, "");
 
   const { code, state } = req.query;
-  const savedState = req.cookies?.oauth_state;
+  const verifiedState = verifyOAuthState(String(state || ""));
+  const isMobile = verifiedState?.platform === "mobile";
+  const redirectBase = isMobile ? "cinepulse://auth" : appUrl;
+  const errorPrefix = isMobile ? `${redirectBase}?` : `${redirectBase}/?`;
 
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-  };
-
-  if (!code || !state || !savedState || state !== savedState) {
-    res.clearCookie("oauth_state", cookieOptions);
-    return res.redirect(`${appUrl}/?authError=invalid_oauth_state`);
+  if (!code || !verifiedState) {
+    return res.redirect(`${errorPrefix}authError=invalid_oauth_state`);
   }
 
   try {
-    if (!pool) return res.redirect(`${appUrl}/?authError=db_unavailable`);
+    if (!pool) {
+      return res.redirect(`${errorPrefix}authError=db_unavailable`);
+    }
     await ensureUsersTable();
 
     const { tokens } = await googleClient.getToken({
       code: String(code),
       redirect_uri: redirectUri,
     });
-
-    res.clearCookie("oauth_state", cookieOptions);
 
     const ticket = await googleClient.verifyIdToken({
       idToken: tokens.id_token,
@@ -188,7 +212,7 @@ router.get("/google/callback", async (req, res) => {
     const payload = ticket.getPayload();
 
     if (!payload?.sub || !payload?.email || !payload.email_verified) {
-      return res.redirect(`${appUrl}/?authError=email_not_verified`);
+      return res.redirect(`${errorPrefix}authError=email_not_verified`);
     }
 
     const email = payload.email.toLowerCase();
@@ -224,19 +248,24 @@ router.get("/google/callback", async (req, res) => {
     }
 
     const token = signToken(user);
-    return res.redirect(`${appUrl}/#authToken=${encodeURIComponent(token)}`);
+    const successUrl = isMobile
+      ? `${redirectBase}#authToken=${encodeURIComponent(token)}`
+      : `${redirectBase}/#authToken=${encodeURIComponent(token)}`;
+    return res.redirect(successUrl);
   } catch (err) {
-    res.clearCookie("oauth_state", cookieOptions);
     console.error("google oauth callback error:", err);
-    return res.redirect(`${appUrl}/?authError=oauth_failed`);
+    return res.redirect(`${errorPrefix}authError=oauth_failed`);
   }
 });
 
 // POST /api/auth/forgot-password
 router.post("/forgot-password", async (req, res) => {
-  const email = String(req.body?.email || "").trim().toLowerCase();
+  const email = String(req.body?.email || "")
+    .trim()
+    .toLowerCase();
   const genericMsg = {
-    message: "If an account exists for that email, a reset link has been sent.",
+    message:
+      "If an account exists for that email, a reset link has been sent.",
   };
   if (!email) return res.json(genericMsg);
   if (!pool) return res.status(500).json({ error: "Database not configured" });
@@ -387,7 +416,8 @@ router.post("/login", async (req, res, next) => {
     }
     if (!user.password_hash) {
       return res.status(400).json({
-        error: "This account uses Google Sign-In. Please continue with Google.",
+        error:
+          "This account uses Google Sign-In. Please continue with Google.",
       });
     }
     if (!verifyPassword(password, user.password_hash)) {
