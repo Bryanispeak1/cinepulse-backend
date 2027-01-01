@@ -80,18 +80,6 @@ function createOAuthState(platform, returnUrl = null) {
   return `${payload}.${sig}`;
 }
 
-function createOAuthState(platform) {
-  const nonce = crypto.randomBytes(16).toString("hex");
-  const payload = Buffer.from(
-    JSON.stringify({ platform, nonce, ts: Date.now() })
-  ).toString("base64url");
-  const sig = crypto
-    .createHmac("sha256", JWT_SECRET)
-    .update(payload)
-    .digest("base64url");
-  return `${payload}.${sig}`;
-}
-
 function verifyOAuthState(state) {
   if (!state || typeof state !== "string") return null;
   const [payload, sig] = state.split(".");
