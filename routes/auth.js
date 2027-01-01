@@ -51,6 +51,35 @@ function signToken(user) {
   });
 }
 
+const ALLOWED_MOBILE_PREFIXES = ["cinepulse://", "exp://", "exps://"];
+
+function sanitizeReturnUrl(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const matched = ALLOWED_MOBILE_PREFIXES.some((prefix) =>
+    trimmed.toLowerCase().startsWith(prefix)
+  );
+  if (!matched) return null;
+  try {
+    new URL(trimmed);
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+function createOAuthState(platform, returnUrl = null) {
+  const nonce = crypto.randomBytes(16).toString("hex");
+  const payload = Buffer.from(
+    JSON.stringify({ platform, returnUrl, nonce, ts: Date.now() })
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", JWT_SECRET)
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${sig}`;
+}
+
 function createOAuthState(platform) {
   const nonce = crypto.randomBytes(16).toString("hex");
   const payload = Buffer.from(
@@ -158,8 +187,12 @@ router.get("/google", (req, res) => {
       return res.status(500).json({ error: "Google OAuth not configured" });
     }
 
-    const platform = req.query.platform === "mobile" ? "mobile" : "web";
-    const state = createOAuthState(platform);
+   const platform = req.query.platform === "mobile" ? "mobile" : "web";
+   const returnUrl =
+         platform === "mobile"
+        ? sanitizeReturnUrl(req.query.returnUrl) || "cinepulse://auth"
+        : null;
+    const state = createOAuthState(platform, returnUrl);
 
     const url = googleClient.generateAuthUrl({
       access_type: "online",
@@ -185,10 +218,12 @@ router.get("/google/callback", async (req, res) => {
   ).replace(/\/$/, "");
 
   const { code, state } = req.query;
-  const verifiedState = verifyOAuthState(String(state || ""));
-  const isMobile = verifiedState?.platform === "mobile";
-  const redirectBase = isMobile ? "cinepulse://auth" : appUrl;
-  const errorPrefix = isMobile ? `${redirectBase}?` : `${redirectBase}/?`;
+ const verifiedState = verifyOAuthState(String(state || ""));
+const isMobile = verifiedState?.platform === "mobile";
+const mobileRedirect =
+  sanitizeReturnUrl(verifiedState?.returnUrl) || "cinepulse://auth";
+const redirectBase = isMobile ? mobileRedirect : appUrl;
+const errorPrefix = `${redirectBase}${redirectBase.includes("?") ? "&" : "?"}`;
 
   if (!code || !verifiedState) {
     return res.redirect(`${errorPrefix}authError=invalid_oauth_state`);
@@ -249,9 +284,9 @@ router.get("/google/callback", async (req, res) => {
 
     const token = signToken(user);
     const successUrl = isMobile
-      ? `${redirectBase}#authToken=${encodeURIComponent(token)}`
-      : `${redirectBase}/#authToken=${encodeURIComponent(token)}`;
-    return res.redirect(successUrl);
+  ? `${redirectBase}#authToken=${encodeURIComponent(token)}`
+  : `${redirectBase}/#authToken=${encodeURIComponent(token)}`;
+return res.redirect(successUrl);
   } catch (err) {
     console.error("google oauth callback error:", err);
     return res.redirect(`${errorPrefix}authError=oauth_failed`);
